@@ -3073,4 +3073,120 @@
 
   // เผื่อสคริปต์นี้โหลดหลังจากล็อกอินไปแล้ว
   if (typeof currentUser !== 'undefined' && currentUser) onEnter();
+  // ==================== ปลดล็อก PIN ด้วย Face ID / Touch ID / สแกนนิ้ว ====================
+  // ห่อ showPin / updateUserProfileUI ของ app.js (ไม่แก้ app.js) · เก็บแค่รหัสพาสคีย์ของเครื่องนี้ใน localStorage
+  // ปลดล็อกด้วย Face ID / Touch ID / สแกนนิ้ว (WebAuthn แบบในเครื่อง) · ไม่เก็บข้อมูลใบหน้า เครื่องตรวจเองแล้วบอกแค่ผ่าน/ไม่ผ่าน
+  const BIO = {
+    _ok: null,
+    async supported() {
+      if (this._ok !== null) return this._ok;
+      try { this._ok = !!(window.isSecureContext && window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); }
+      catch (e) { this._ok = false; }
+      return this._ok;
+    },
+    label() { const ua = navigator.userAgent || ""; return /iPhone|iPad|iPod|Macintosh/.test(ua) ? (/iPhone|iPad|iPod/.test(ua) || (navigator.maxTouchPoints > 1) ? "Face ID / Touch ID" : "Touch ID") : "สแกนนิ้ว / ใบหน้า"; },
+    b64(buf) { let s = ""; new Uint8Array(buf).forEach(b => { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); },
+    unb64(s) { s = String(s).replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); },
+    rnd(n) { return crypto.getRandomValues(new Uint8Array(n)); },
+    async enroll(app, uid, name) {
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: this.rnd(32), rp: { name: name },
+        user: { id: new TextEncoder().encode(`${app}:${uid}`).slice(0, 64), name: name, displayName: name },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+        timeout: 60000, attestation: "none" } });
+      if (!cred) throw new Error("ยกเลิก");
+      return this.b64(cred.rawId);
+    },
+    async verify(id) {
+      const a = await navigator.credentials.get({ publicKey: {
+        challenge: this.rnd(32), allowCredentials: [{ type: "public-key", id: this.unb64(id), transports: ["internal", "hybrid"] }],
+        userVerification: "required", timeout: 60000 } });
+      if (!a) return false;
+      const ad = new Uint8Array(a.response.authenticatorData);
+      return ad.length > 32 && !!(ad[32] & 0x04);   // UV = ยืนยันตัวตนด้วยใบหน้า/นิ้ว/รหัสเครื่องแล้ว
+    },
+    errText(e) { const n = e?.name || ""; return n === "NotAllowedError" ? "ยกเลิก หรือหมดเวลา" : n === "InvalidStateError" ? "เครื่องนี้ตั้งไว้แล้ว" : n === "SecurityError" ? "ต้องเปิดผ่าน https" : (e?.message || "ใช้ไม่ได้บนเครื่องนี้"); }
+  };
+  const bioKey = (uid) => 'darkchat_bio_' + uid;
+  const bioId = (uid) => { try { return localStorage.getItem(bioKey(uid)); } catch (e) { return null; } };
+  let bioBusy = false;
+  const BIO_SVG = {
+    face: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10V7.5A3.5 3.5 0 0 1 7.5 4H10M22 4h2.5A3.5 3.5 0 0 1 28 7.5V10M28 22v2.5a3.5 3.5 0 0 1-3.5 3.5H22M10 28H7.5A3.5 3.5 0 0 1 4 24.5V22"/><path d="M11 12.5v2M21 12.5v2"/><path d="M16 12.5v5.5h-1.5"/><path d="M12 21.5c2.3 1.9 5.7 1.9 8 0"/></svg>',
+    finger: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 9.5A10 10 0 0 1 26 16v1"/><path d="M6 14a10 10 0 0 0-.5 3"/><path d="M11 13a6 6 0 0 1 11 3.5v2.5"/><path d="M10 17v1a14 14 0 0 0 1.5 6.5"/><path d="M16 16.5v2.5a10 10 0 0 0 2.5 6.5"/><path d="M14.5 27a14 14 0 0 1-2-7.5V17a3.5 3.5 0 0 1 7 0v2"/><path d="M22 23.5a18 18 0 0 0 .5-3"/></svg>',
+    del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5H9l-6 7 6 7h12a1.5 1.5 0 0 0 1.5-1.5v-11A1.5 1.5 0 0 0 21 5z"/><path d="M17 9.5l-5 5M12 9.5l5 5"/></svg>'
+  };
+  const bioIsApple = () => /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent || "");
+  // ปุ่มสแกนอยู่ในช่องว่างซ้ายล่างของแป้นตัวเลข (แบบแอปธนาคาร)
+  function bioBtn() {
+    let b = document.getElementById('pin-bio');
+    if (!b) {
+      const blank = document.querySelector('#pin-screen .pin-pad .blank'); if (!blank) return null;
+      b = blank; b.id = 'pin-bio'; b.className = 'bio-key off'; b.removeAttribute('aria-hidden'); b.tabIndex = -1;
+      b.onclick = () => bioTry(false);
+    }
+    return b;
+  }
+  async function bioTry(auto) {
+    if (bioBusy || typeof pin === 'undefined' || !pin || pin.mode !== 'unlock' || pin.kind !== 'app' || !pin.user) return;
+    const id = bioId(pin.user.id); if (!id) return;
+    bioBusy = true; const want = pin;
+    try {
+      if (await BIO.verify(id)) {
+        if (pin !== want || pin.mode !== 'unlock') return;
+        const done = pin.onDone; hidePin(); if (done) done(); return;
+      }
+      if (!auto) $('pin-error').textContent = 'สแกนไม่ผ่าน ใส่ PIN แทนได้';
+    } catch (e) { if (!auto) $('pin-error').textContent = BIO.label() + ': ' + BIO.errText(e) + ' · ใส่ PIN แทนได้'; }
+    finally { bioBusy = false; }
+  }
+  if (typeof window.showPin === 'function') {
+    const _showPin = window.showPin;
+    window.showPin = function (mode, user, onDone, onCancel, opts) {
+      const r = _showPin.apply(this, arguments);
+      const b = bioBtn();
+      const on = mode === 'unlock' && !(opts && opts.kind === 'room') && user && hasPin(user.id) && !!bioId(user.id);
+      if (b) { b.classList.toggle('off', !on); b.tabIndex = on ? 0 : -1; b.innerHTML = on ? (bioIsApple() ? BIO_SVG.face : BIO_SVG.finger) : ''; b.setAttribute('aria-label', 'ปลดล็อกด้วย ' + BIO.label()); }
+      if (on) setTimeout(() => bioTry(true), 250);   // ลองสแกนให้เลย ถ้าเครื่องไม่ยอม (ต้องแตะก่อน) ให้กดปุ่มเอง
+      return r;
+    };
+  }
+  // ตั้งค่า > ความปลอดภัยและการล็อก: แถวเปิด/ปิด ต่อจาก "ล็อกแอปด้วย PIN"
+  function bioRow() {
+    let row = document.getElementById('st-bio-row');
+    if (!row) {
+      const pinRow = document.getElementById('st-pin-lock')?.closest('.set-row'); if (!pinRow) return null;
+      row = document.createElement('div'); row.className = 'set-row hidden-element'; row.id = 'st-bio-row';
+      row.innerHTML = '<div><strong id="st-bio-name">ปลดล็อกด้วย Face ID</strong><span class="hint">เปิดแอปแล้วสแกนหน้า/นิ้วแทนการใส่ PIN · ตั้งแยกแต่ละเครื่อง · สแกนไม่ผ่านยังใส่ PIN ได้ · แอปไม่เก็บข้อมูลใบหน้า</span></div>'
+        + '<label class="switch"><input type="checkbox" id="st-bio"><span class="slider"></span></label>';
+      pinRow.parentNode.insertBefore(row, pinRow.nextSibling);
+      row.querySelector('#st-bio').onchange = async (e) => {
+        const uid = currentUser && currentUser.id; if (!uid) return;
+        if (!e.target.checked) { try { localStorage.removeItem(bioKey(uid)); } catch (x) {} toast('ปิด ' + BIO.label() + ' แล้ว · ใช้ PIN อย่างเดียว', 'success'); return bioPaint(); }
+        try {
+          const id = await BIO.enroll('darkchat', uid, 'DarkChat · ' + (currentUser.username || currentUser.email || 'ฉัน'));
+          localStorage.setItem(bioKey(uid), id); toast('เปิดปลดล็อกด้วย ' + BIO.label() + ' แล้ว', 'success');
+        } catch (x) { toast('เปิด ' + BIO.label() + ' ไม่ได้: ' + BIO.errText(x), 'error'); }
+        bioPaint();
+      };
+    }
+    return row;
+  }
+  async function bioPaint() {
+    const row = bioRow(); if (!row || !currentUser) return;
+    const ok = await BIO.supported(), uid = currentUser.id, pinOn = pinEnabled(uid) && hasPin(uid);
+    row.classList.toggle('hidden-element', !ok || !pinOn);
+    document.getElementById('st-bio-name').textContent = 'ปลดล็อกด้วย ' + BIO.label();
+    document.getElementById('st-bio').checked = !!bioId(uid);
+  }
+  if (typeof window.updateUserProfileUI === 'function') {
+    const _up = window.updateUserProfileUI;
+    window.updateUserProfileUI = function () { const r = _up.apply(this, arguments); bioPaint(); return r; };
+  }
+  if (typeof window.togglePinLock === 'function') {
+    const _tp = window.togglePinLock;
+    window.togglePinLock = function () { const r = _tp.apply(this, arguments); setTimeout(bioPaint, 300); return r; };
+  }
+  document.addEventListener('change', (e) => { if (e.target && e.target.id === 'st-pin-lock') setTimeout(bioPaint, 800); });
+
 })();

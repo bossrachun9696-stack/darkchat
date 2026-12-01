@@ -250,3 +250,35 @@ body[data-mode="light"] .ext-badge.off { background: #e2e8f0; color: #334155; }
 .ext-link-ic { font-size: 24px; width: 34px; text-align: center; flex: none; }
 .ext-link-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ext-link-tx small { font-size: 12px; opacity: .7; }
+
+/* ===== หน้าใส่ PIN แบบหรู (มืด กระจก ทอง) ===== */
+#pin-screen:not(.hidden-element){position:fixed;inset:0;z-index:3000;display:flex;align-items:center;justify-content:center;padding:24px 20px calc(24px + env(safe-area-inset-bottom));
+  background:radial-gradient(120% 70% at 50% -10%,rgba(122,96,255,.28),transparent 60%),radial-gradient(90% 60% at 50% 115%,rgba(217,181,106,.22),transparent 60%),linear-gradient(180deg,#0b0e18 0%,#07080d 100%) !important;
+  color:#f4efe6 !important;-webkit-font-smoothing:antialiased}
+#pin-screen::before{content:none !important}
+#pin-screen .pin-box{width:100%;max-width:330px;text-align:center;background:none !important;border:0 !important;box-shadow:none !important;backdrop-filter:none !important;-webkit-backdrop-filter:none !important;padding:0 !important;animation:pinIn .45s cubic-bezier(.2,.8,.2,1)}
+@keyframes pinIn{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+#pin-screen #pin-avatar{width:84px !important;height:84px !important;margin:0 auto !important;border-radius:50% !important;font-size:30px !important;
+  box-shadow:0 0 0 2px #07080d,0 0 0 4px rgba(217,181,106,.85),0 10px 34px rgba(217,181,106,.28) !important}
+#pin-screen .pin-name{margin-top:14px !important;font-size:15px !important;font-weight:500 !important;letter-spacing:.3px;color:rgba(244,239,230,.78) !important}
+#pin-screen h2{margin:6px 0 2px !important;font-size:21px !important;font-weight:600 !important;letter-spacing:.2px;color:#fff !important}
+#pin-screen .pin-sub{margin:0 !important;min-height:1.3em;font-size:13px !important;color:rgba(244,239,230,.55) !important}
+#pin-screen .pin-dots{display:flex;justify-content:center;gap:16px !important;margin:26px 0 10px !important}
+#pin-screen .pin-dots i{width:12px !important;height:12px !important;border-radius:50%;border:1.5px solid rgba(244,239,230,.38) !important;background:transparent !important;transition:background .15s,border-color .15s,transform .15s,box-shadow .15s !important}
+#pin-screen .pin-dots i.on{background:linear-gradient(135deg,#f3d88f,#c79a3e) !important;border-color:transparent !important;transform:scale(1.15) !important;box-shadow:0 0 14px rgba(217,181,106,.65) !important}
+#pin-screen .pin-error{min-height:1.4em;margin-bottom:12px !important;font-size:13px !important;color:#ff8a8a !important}
+#pin-screen .pin-pad{display:grid;grid-template-columns:repeat(3,76px) !important;gap:16px 26px !important;justify-content:center !important}
+#pin-screen .pin-pad button{width:76px !important;height:76px !important;border-radius:50% !important;display:grid;place-items:center;padding:0 !important;
+  background:rgba(255,255,255,.055) !important;border:1px solid rgba(255,255,255,.09) !important;color:#fff !important;
+  font-size:30px !important;font-weight:300 !important;font-family:inherit;line-height:1;box-shadow:inset 0 1px 0 rgba(255,255,255,.06) !important;
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:background .12s,transform .12s,border-color .12s;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#pin-screen .pin-pad button:active{background:rgba(217,181,106,.28) !important;border-color:rgba(217,181,106,.55) !important;transform:scale(.93) !important;color:#fff !important}
+#pin-screen .pin-pad .del,#pin-screen .pin-pad .bio-key{background:none !important;border-color:transparent !important;box-shadow:none !important;backdrop-filter:none;-webkit-backdrop-filter:none;color:rgba(244,239,230,.85) !important}
+#pin-screen .pin-pad .del svg{width:28px;height:28px}
+#pin-screen .pin-pad .bio-key{color:#e3c27a !important}
+#pin-screen .pin-pad .bio-key svg{width:34px;height:34px}
+#pin-screen .pin-pad .bio-key.off,#pin-screen .pin-pad .blank{visibility:hidden}
+#pin-screen .pin-pad .bio-key:active{background:rgba(217,181,106,.16) !important}
+#pin-screen .pin-links{display:flex;justify-content:space-between !important;gap:0 !important;margin:26px 8px 0 !important}
+#pin-screen .pin-links button{background:none !important;border:0 !important;padding:6px 4px !important;font-size:13.5px !important;font-weight:500 !important;color:rgba(244,239,230,.6) !important;text-decoration:none !important;margin:0 !important}
+#pin-screen .pin-links button:last-child{color:rgba(255,138,138,.8) !important}
