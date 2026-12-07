@@ -783,7 +783,7 @@ function subscribeRealtime() {
       onlineIds = new Set(Object.keys(presenceChannel.presenceState()));
       onlineIds.delete(me);
       updateHeaderStatus();
-      loadChatList();
+      queueRender(false, true);
     })
     .on('broadcast', { event: 'typing' }, ({ payload }) => {
       if (!payload || !activeChat) return;
@@ -922,8 +922,7 @@ async function onIncoming(row, silent) {
   if (msg.kind === 'reminder') {
     if (!silent && !dndActive()) playSound('receive');
     if (!silent) toast(msg.text, 'alert');
-    loadChatList();
-    if (activeChat && activeChat.id === partner) loadMessages();
+    queueRender(activeChat && activeChat.id === partner, true, false);
     return;
   }
 
@@ -942,10 +941,10 @@ async function onIncoming(row, silent) {
     }
   }
   if (activeChat && activeChat.id === partner) {
-    loadMessages();
-    if (!msg.isMe && !document.hidden) markRead(partner);
+    queueRender(true, false, false);
+    if (!msg.isMe && !document.hidden) markReadSoon(partner);
   }
-  loadChatList();
+  queueRender(false, true);
 }
 
 function onRemoteDelete(id) {
@@ -954,8 +953,7 @@ function onRemoteDelete(id) {
     const before = state.messages[chatId].length;
     state.messages[chatId] = state.messages[chatId].filter(m => m.id !== id);
     if (state.messages[chatId].length !== before) {
-      if (activeChat && activeChat.id === chatId) loadMessages();
-      loadChatList();
+      queueRender(activeChat && activeChat.id === chatId, true, false);
       return;
     }
   }
@@ -1019,7 +1017,13 @@ function markRead(chatId) {
   saveLastRead();
   if (state.groups[chatId]) sb.rpc('mark_group_read', { p_group: chatId }).then(() => {}, () => {});
   else if (chatId !== currentUser.id) sb.rpc('mark_read', { p_partner: chatId }).then(() => {}, () => {});
-  loadChatList();
+  queueRender(false, true);
+}
+// ข้อความเข้ามาติด ๆ กันขณะเปิดห้อง: ส่ง "อ่านแล้ว" ครั้งเดียวหลังนิ่ง 0.4 วิ (ไม่ยิงทุกข้อความ)
+const markReadTimers = {};
+function markReadSoon(chatId) {
+  clearTimeout(markReadTimers[chatId]);
+  markReadTimers[chatId] = setTimeout(() => { delete markReadTimers[chatId]; if (activeChat && activeChat.id === chatId && !document.hidden) markRead(chatId); }, 400);
 }
 
 // ---------- อ่านแล้วจากเครื่องอื่น (บัญชีเดียวกันหลายเครื่อง) ----------
@@ -2136,6 +2140,23 @@ async function togglePin(m) {
 }
 
 // อัปเดตข้อความจากเซิร์ฟเวอร์: อ่านแล้ว / แก้ไข / ปักหมุด
+// ---------- รวมการวาดหน้าจอ: ข้อความเข้ามาทีละหลายสิบรายการ (เปิดห้องที่มีข้อความใหม่ → mark_read
+// ทำให้เซิร์ฟเวอร์ส่ง UPDATE มาทีละแถว / กลับเข้าแอปแล้ว catchUp ไล่ 150 ข้อความ) เดิมวาดห้องแชทใหม่ทั้งห้องทุกแถว
+// ทำให้เครื่องค้าง → ตอนนี้รวมเป็นวาดครั้งเดียว ----------
+const rq = { t: 0, msgs: false, keep: true, list: false, chat: null };
+function queueRender(msgs, list, keep) {
+  if (msgs && activeChat) { rq.msgs = true; rq.chat = activeChat.id; if (!keep) rq.keep = false; }
+  if (list) rq.list = true;
+  if (rq.t) return;
+  rq.t = setTimeout(flushRender, 32);
+}
+function flushRender() {
+  const { msgs, keep, list, chat } = rq;
+  rq.t = 0; rq.msgs = false; rq.keep = true; rq.list = false; rq.chat = null;
+  try { if (msgs && activeChat && activeChat.id === chat) loadMessages(keep); } catch (e) { console.warn(e); }
+  try { if (list) loadChatList(); } catch (e) { console.warn(e); }
+}
+
 function onMessageUpdate(row) {
   if (!currentUser || !row || !row.id) return;
   const me = currentUser.id;
@@ -2160,7 +2181,7 @@ function onMessageUpdate(row) {
   state.pins[chatKey] = pins.slice(0, 5);
   if (activeChat && activeChat.id === chatKey) {
     updatePinBar();
-    if (m) loadMessages(true);
+    if (m) queueRender(true, false, true);
   }
 }
 
