@@ -1,4 +1,4 @@
-const CACHE_NAME = 'darkchat-cache-v21';
+const CACHE_NAME = 'darkchat-cache-v22';
 const META_CACHE = 'darkchat-meta'; // เก็บเลขข้อความที่ยังไม่ได้อ่าน (ใช้กับป้ายบนไอคอน)
 const ASSETS = [
   './',
@@ -7,6 +7,8 @@ const ASSETS = [
   './app.js',
   './extensions.css',
   './extensions.js',
+  './nm-login.css',
+  './nm-login.js',
   './manifest.json',
   './icon.svg'
 ];
@@ -51,7 +53,7 @@ self.addEventListener('fetch', (event) => {
     });
     if (hit) { event.waitUntil(net.catch(() => {})); return hit; }
     try { return await net; }
-    catch (e) { return (await cache.match('./index.html')) || Response.error(); }
+    catch (e) { return (nav && (await cache.match('./index.html'))) || Response.error(); }
   })());
 });
 

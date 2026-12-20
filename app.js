@@ -118,6 +118,7 @@ function fmtListTime(ts) {
 // ==================== เสียง ====================
 let audioCtx = null;
 function playSound(type) {
+  if (typeof CALL !== 'undefined' && CALL.session) return; // กำลังอยู่ในสาย: งดเปิด AudioContext เพื่อไม่ให้มือถือเด้งออกลำโพงใหญ่
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -135,6 +136,14 @@ function playSound(type) {
     osc.start(t);
     osc.stop(t + 0.16);
   } catch (e) { /* ไม่มีเสียงก็ไม่เป็นไร */ }
+}
+
+async function closeUiAudioCtx() {
+  const ctx = audioCtx;
+  audioCtx = null;
+  if (ctx && ctx.state !== 'closed') {
+    try { await ctx.close(); } catch (e) { /* ไม่เป็นไร */ }
+  }
 }
 
 // ==================== Auth ====================
@@ -1917,7 +1926,12 @@ function openMsgMenu(msg) {
   if (msg.status === 'sent') add('ตอบกลับ', () => startReply(msg), 'primary-btn');
   if (msg.text && !msg.sticker) add('คัดลอก', () => copyText(msg.text));
   if (msg.media && !msg.media.expired && !msg.media.pending) {
-    add(msg.media.type === 'file' ? 'ดาวน์โหลดไฟล์' : 'บันทึกลงเครื่อง', () => saveMedia(msg.media), 'primary-btn');
+    if (msg.media.type === 'file') {
+      if (canInlineFile(msg.media)) add('เปิดไฟล์', () => openFileMedia(msg.media, false), 'primary-btn');
+      add('ดาวน์โหลดไฟล์', () => (msg.media.secret ? saveMedia(msg.media) : openFileMedia(msg.media, true)), canInlineFile(msg.media) ? 'secondary-btn' : 'primary-btn');
+    } else {
+      add('บันทึกลงเครื่อง', () => saveMedia(msg.media), 'primary-btn');
+    }
     if (msg.media.type === 'image') add('คัดลอกรูป', () => copyImageToClipboard(msg.media));
   }
   if (msg.status === 'sent' && msg.kind !== 'card' && !(msg.media && (msg.media.expired || msg.media.pending))) add('ส่งต่อ', () => openForward(msg));
@@ -2776,11 +2790,43 @@ function clearRoomWallpaper() {
 const MEDIA_BUCKET = 'chat-media';
 const MEDIA_LIMITS = { image: 15 * 1048576, video: 40 * 1048576, audio: 10 * 1048576, file: 20 * 1048576 };
 const urlCache = {};
+const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const MIME_BY_EXT = {
+  pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', json: 'application/json',
+  xml: 'application/xml', md: 'text/markdown', rtf: 'application/rtf',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation',
+  zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed', gz: 'application/gzip', tar: 'application/x-tar',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon', heic: 'image/heic', heif: 'image/heif',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', avi: 'video/x-msvideo', '3gp': 'video/3gpp',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/opus', flac: 'audio/flac', amr: 'audio/amr'
+};
 
 // ---------- ตัวช่วย ----------
+function extOf(file, fallback) {
+  const raw = typeof file === 'string' ? file : ((file && file.name) || '');
+  const dot = raw.lastIndexOf('.');
+  if (dot < 0) return fallback;
+  const n = raw.slice(dot + 1).toLowerCase();
+  return /^[a-z0-9]{1,8}$/.test(n) ? n : fallback;
+}
+
+function mimeOf(fileOrName, rawMime) {
+  const r = (rawMime || '').trim().toLowerCase();
+  if (r && r !== 'application/octet-stream') return r;
+  return MIME_BY_EXT[extOf(fileOrName, '')] || r || 'application/octet-stream';
+}
+
+function canInlineFile(m) {
+  return !!(m && !m.secret && ['application/pdf', 'text/plain', 'text/csv', 'application/json'].includes((m.mime || '').toLowerCase()));
+}
+
 function mediaKind(file) {
-  const t = (file.type || '').toLowerCase();
-  if (t.startsWith('image/') && t !== 'image/svg+xml') return 'image';
+  const raw = (file.type || '').toLowerCase();
+  const t = raw && raw !== 'application/octet-stream' ? raw : mimeOf(file, '');
+  if (t.startsWith('image/') && t !== 'image/svg+xml' && t !== 'image/heic' && t !== 'image/heif') return 'image';
   if (t.startsWith('video/')) return 'video';
   if (t.startsWith('audio/')) return 'audio';
   return 'file';
@@ -2884,11 +2930,6 @@ function videoPoster(file) {
   });
 }
 
-function extOf(file, fallback) {
-  const n = ((file.name || '').split('.').pop() || '').toLowerCase();
-  return /^[a-z0-9]{1,8}$/.test(n) ? n : fallback;
-}
-
 function mediaPath(ext) {
   return `${currentUser.id}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
 }
@@ -2905,7 +2946,7 @@ function removeMediaFiles(media) {
 
 // ---------- ส่งไฟล์ ----------
 async function sendMediaFile(file, extra = {}) {
-  const chat = activeChat;
+  const chat = extra.chat || activeChat;
   if (!chat) return;
   if (!chat.isGroup && social.blocked.has(chat.id)) return toast('คุณบล็อกผู้ใช้นี้ไว้ ปลดบล็อกก่อนจึงจะส่งได้', 'error');
 
@@ -2924,7 +2965,7 @@ async function sendMediaFile(file, extra = {}) {
     expiresAt: null, ttl: ttl || null, timer: ttl || null,
     status: 'sending', readAt: null, replyTo: null,
     media: {
-      type, name: file.name || names[type], size: file.size, mime: file.type || '', pending: true,
+      type, name: file.name || names[type], size: file.size, mime: mimeOf(file, file.type), pending: true,
       local: type === 'image' ? URL.createObjectURL(file) : null
     },
     _file: file, _extra: extra
@@ -2946,7 +2987,7 @@ async function deliverMedia(chat, msg) {
   const uploaded = [];
   try {
     let main = file, thumb = null, w = null, h = null, dur = msg._extra.dur || null;
-    let mime = file.type || 'application/octet-stream';
+    let mime = mimeOf(file, file.type);
     let ext = extOf(file, type === 'image' ? 'jpg' : type === 'video' ? 'mp4' : type === 'audio' ? 'm4a' : 'bin');
     let name = msg.media.name;
 
@@ -3027,8 +3068,13 @@ async function deliverMedia(chat, msg) {
 }
 
 // ---------- แสดงไฟล์ในแชท ----------
+function mediaCacheKey(path, opts) {
+  const dl = opts && opts.download;
+  return path + (dl ? '|dl:' + (typeof dl === 'string' ? dl : '1') : '');
+}
+
 async function getMediaUrl(path, opts) {
-  const key = path + (opts ? '|dl' : '');
+  const key = mediaCacheKey(path, opts);
   const c = urlCache[key];
   if (c && c.exp > Date.now()) return c.url;
   const { data, error } = await sb.storage.from(MEDIA_BUCKET).createSignedUrl(path, 3600, opts);
@@ -3098,39 +3144,136 @@ function buildMediaEl(msg) {
     const nm = document.createElement('strong');
     nm.textContent = m.name || 'ไฟล์';
     const sz = document.createElement('span');
-    sz.textContent = m.pending ? 'กำลังอัปโหลด…' : fmtSize(m.size || 0) + ' · แตะเพื่อดาวน์โหลด';
+    const baseSub = fmtSize(m.size || 0) + (canInlineFile(m) ? ' · แตะเพื่อเปิดดู' : ' · แตะเพื่อเปิด/ดาวน์โหลด');
+    sz.textContent = m.pending ? 'กำลังอัปโหลด…' : baseSub;
     info.append(nm, sz);
     wrap.append(ico, info);
-    wrap.onclick = e => { e.stopPropagation(); if (!m.pending) saveMedia(m); };
+    if (m.secret) {
+      let readyBlob = null, busy = false;
+      wrap.onclick = async e => {
+        e.stopPropagation();
+        if (m.pending || busy) return;
+        const name = m.name || ('darkchat-' + Date.now());
+        if (readyBlob) {
+          triggerBlobSave(readyBlob, name, m.mime);
+          return;
+        }
+        busy = true;
+        sz.textContent = 'กำลังถอดรหัสไฟล์…';
+        const blob = await secretBlob(m, 'full');
+        busy = false;
+        if (!blob) {
+          sz.textContent = 'เปิดไม่ได้ (ไฟล์อาจถูกลบแล้ว)';
+          return toast('ถอดรหัสไฟล์ไม่ได้ (ไฟล์อาจถูกลบอัตโนมัติแล้ว)', 'error');
+        }
+        readyBlob = blob;
+        if (navigator.canShare) {
+          sz.textContent = '🔓 พร้อมแล้ว · แตะอีกครั้งเพื่อเปิด/บันทึก';
+          toast('ถอดรหัสไฟล์แล้ว แตะที่ไฟล์อีกครั้งเพื่อเปิดหรือบันทึก', 'success');
+        } else {
+          sz.textContent = baseSub;
+          triggerBlobSave(blob, name, m.mime);
+        }
+      };
+    } else {
+      wrap.onclick = e => { e.stopPropagation(); if (!m.pending) openFileMedia(m, false); };
+    }
   }
   return wrap;
 }
 
-// บันทึกรูป/วิดีโอ/ไฟล์ลงเครื่อง (iPhone: เปิดแผ่นแชร์ เลือก "บันทึกรูปภาพ/วิดีโอ")
-async function saveMedia(m) {
-  toast('กำลังเตรียมไฟล์…', 'info');
-  const url = m.secret ? null : await getMediaUrl(m.path);
-  if (!url && !m.secret) return toast('ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)', 'error');
+function triggerLinkUrl(url, name, newTab) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.rel = 'noopener';
+  if (newTab) a.target = '_blank';
+  else if (name) a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function triggerBlobSave(blob, name, rawMime) {
+  const type = mimeOf(name, rawMime || blob.type);
+  const typedBlob = blob.type === type ? blob : new Blob([blob], { type });
   try {
-    const blob = m.secret ? await secretBlob(m, 'full') : await (await fetch(url)).blob();
-    if (!blob) return toast('ถอดรหัสไฟล์ไม่ได้ (ไฟล์อาจถูกลบอัตโนมัติแล้ว)', 'error');
-    const name = m.name || ('darkchat-' + Date.now());
-    const file = new File([blob], name, { type: m.mime || blob.type });
+    const file = new File([typedBlob], name, { type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file] });
       return;
     }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 8000);
-    toast('บันทึกไฟล์แล้ว', 'success');
   } catch (err) {
     if (err && err.name === 'AbortError') return; // ยกเลิกแผ่นแชร์
-    if (url) window.open(url, '_blank');
+  }
+  const blobUrl = URL.createObjectURL(typedBlob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = name;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+  toast('บันทึกไฟล์แล้ว', 'success');
+}
+
+// เปิดหรือดาวน์โหลดไฟล์ทั่วไปผ่าน Signed URL โดยตรง (ไม่โหลดเข้า RAM และไม่ติดปัญหา blob URL บนมือถือ/iOS PWA)
+async function openFileMedia(m, forceDownload = false) {
+  if (!m) return;
+  if (m.secret) return saveMedia(m);
+  const name = m.name || ('darkchat-' + Date.now());
+  const inline = !forceDownload && canInlineFile(m);
+  const opts = inline ? undefined : { download: name };
+  const needNewTab = inline || isIOS;
+  const cached = urlCache[mediaCacheKey(m.path, opts)];
+  if (cached && cached.exp > Date.now()) {
+    triggerLinkUrl(cached.url, inline ? '' : name, needNewTab);
+    if (!inline && !isIOS) toast('กำลังดาวน์โหลดไฟล์…', 'info');
+    return;
+  }
+  // เปิดแท็บรอล่วงหน้าใน user gesture เดิมเพื่อกัน Popup Blocker บนมือถือ/iOS
+  let win = null;
+  if (needNewTab) {
+    win = window.open('', '_blank');
+    if (win) { try { win.opener = null; } catch (e) { /* ไม่เป็นไร */ } }
+  }
+  toast('กำลังเตรียมไฟล์…', 'info');
+  const url = await getMediaUrl(m.path, opts);
+  if (!url) {
+    if (win && !win.closed) win.close();
+    return toast('ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)', 'error');
+  }
+  if (win && !win.closed) {
+    win.location.href = url;
+  } else {
+    triggerLinkUrl(url, inline ? '' : name, needNewTab);
+  }
+  if (!inline && !isIOS) toast('กำลังดาวน์โหลดไฟล์…', 'info');
+}
+
+// บันทึกรูป/วิดีโอ/ไฟล์ลงเครื่อง (iPhone: เปิดแผ่นแชร์ เลือก "บันทึกรูปภาพ/วิดีโอ")
+async function saveMedia(m) {
+  if (!m) return;
+  if (m.type === 'file' && !m.secret) return openFileMedia(m, true);
+  toast('กำลังเตรียมไฟล์…', 'info');
+  const name = m.name || ('darkchat-' + Date.now());
+  const url = m.secret ? null : await getMediaUrl(m.path);
+  if (!url && !m.secret) return toast('ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)', 'error');
+  try {
+    let blob = null;
+    if (m.secret) {
+      blob = await secretBlob(m, 'full');
+    } else {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      blob = await res.blob();
+    }
+    if (!blob) return toast(m.secret ? 'ถอดรหัสไฟล์ไม่ได้ (ไฟล์อาจถูกลบอัตโนมัติแล้ว)' : 'ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)', 'error');
+    await triggerBlobSave(blob, name, m.mime);
+  } catch (err) {
+    if (err && err.name === 'AbortError') return; // ยกเลิกแผ่นแชร์
+    if (!m.secret) return openFileMedia(m, true);
+    toast('เปิดหรือบันทึกไฟล์ไม่สำเร็จ', 'error');
   }
 }
 
@@ -3280,7 +3423,8 @@ function closeSendPreview() {
 async function confirmSendPreview() {
   const files = sp.files.slice();
   const caption = $('sp-caption').value.trim();
-  if (!files.length || !activeChat) return;
+  const chat = activeChat;
+  if (!files.length || !chat) return;
   closeSendPreview();
 
   const visual = files.filter(f => ['image', 'video'].includes(mediaKind(f)));
@@ -3290,6 +3434,7 @@ async function confirmSendPreview() {
   for (let i = 0; i < all.length; i++) {
     const f = all[i];
     await sendMediaFile(f, {
+      chat,
       caption: i === all.length - 1 ? caption : '',        // ข้อความไปอยู่ที่รายการสุดท้าย
       batch: visual.includes(f) ? batch : null,
       batchN: visual.length
@@ -3434,19 +3579,29 @@ async function saveMediaMany(medias) {
     for (const m of medias) {
       let blob = null;
       if (m.secret) blob = await secretBlob(m, 'full');
-      else { const url = await getMediaUrl(m.path); if (url) blob = await (await fetch(url)).blob(); }
+      else {
+        const url = await getMediaUrl(m.path);
+        if (url) {
+          const res = await fetch(url);
+          if (res.ok) blob = await res.blob();
+        }
+      }
       if (!blob) continue;
-      files.push(new File([blob], m.name || ('darkchat-' + Date.now()), { type: m.mime || blob.type }));
+      const name = m.name || ('darkchat-' + Date.now());
+      files.push(new File([blob], name, { type: mimeOf(name, m.mime || blob.type) }));
     }
     if (!files.length) return toast('ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)', 'error');
     if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); return; }
     for (const f of files) {
+      const href = URL.createObjectURL(f);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(f);
+      a.href = href;
       a.download = f.name;
+      a.rel = 'noopener';
       document.body.appendChild(a);
       a.click();
       a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 60000);
       await new Promise(r => setTimeout(r, 300));
     }
     toast('บันทึกไฟล์แล้ว', 'success');
@@ -4624,7 +4779,7 @@ function renderRoomMedia() {
         sub.textContent = `${fmtSize(m.media.size || 0)} · ${who} · ${dividerLabel(m.ts)}`;
         info.append(head, sub);
         row.append(ico, info);
-        row.onclick = () => (rm.sel ? togglePick(m.id) : saveMedia(m.media));
+        row.onclick = () => (rm.sel ? togglePick(m.id) : openFileMedia(m.media, false));
       }
       if (rm.sel && rm.tab !== 'links') {
         const ck = document.createElement('span');
@@ -5649,6 +5804,7 @@ const ICON = {
   videoOff: '<path d="M3 3l18 18"/><path d="M7 6h5a3 3 0 0 1 3 3v3M15 15v0a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9"/><path d="M15 10.5l6-3.5v10"/>',
   flip: '<path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><path d="M9 13.2a3 3 0 0 1 5.2-1.2M15 14.8a3 3 0 0 1-5.2 1.2"/><path d="M14.3 10.6v1.6h-1.6M9.7 17.4v-1.6h1.6"/>',
   speaker: '<path d="M4 9.5v5h4l5 4v-13l-5 4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/>',
+  speakerLow: '<path d="M4 9.5v5h4l5 4v-13l-5 4z"/><path d="M16.5 9.5a3.5 3.5 0 0 1 0 5"/>',
   speakerOff: '<path d="M4 9.5v5h4l5 4v-13l-5 4z"/><path d="M17 9.5l4 5M21 9.5l-4 5"/>',
   share: '<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/><path d="M12 13V8M9.5 10.3L12 8l2.5 2.3"/>',
   chat: '<path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3.5 20l1.3-4.6A8.5 8.5 0 1 1 21 11.5z"/>',
@@ -5730,6 +5886,7 @@ class CallSession {
     this.closed = false;
     this.startedAt = null;
     this.timer = null;
+    this.audioMode = kind === 'video' ? 'loud' : 'soft'; // โทรเสียงเริ่มที่โหมดเบา ไม่เปิดดังเต็มเหมือนวิดีโอคอล
     this.deaf = false;
     this.facing = 'user';
     this.screen = null;
@@ -5746,13 +5903,20 @@ class CallSession {
   }
 
   async start() {
+    // ปิด AudioContext ของเสียงแจ้งเตือน/ริงโทนให้เรียบร้อยก่อนขอไมค์ ลดโอกาสมือถือเด้งไปโหมดลำโพงสื่อ
+    await Promise.all([closeUiAudioCtx(), stopRingtone()]);
+    if (this.closed) return;
     this.ice = await getIceServers();
-    this.local = await navigator.mediaDevices.getUserMedia({
+    if (this.closed) return;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: this.kind === 'video' ? this.camConstraints() : false
     });
+    if (this.closed) { stream.getTracks().forEach(t => t.stop()); return; }
+    this.local = stream;
     this.updateLocalPreview();
     await sb.realtime.setAuth();
+    if (this.closed) return;
     this.channel = sb.channel('call:' + this.callId, { config: { private: true, broadcast: { self: false } } });
     this.channel.on('broadcast', { event: 'sig' }, ({ payload }) => this.onSignal(payload));
     await new Promise((resolve, reject) => {
@@ -5762,6 +5926,7 @@ class CallSession {
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { clearTimeout(t); reject(new Error('เชื่อมต่อช่องส่งสัญญาณไม่ได้')); }
       });
     });
+    if (this.closed) return;
     this.send('*', 'hello', { nonce: this.nonce });
     renderCallStatus();
   }
@@ -5857,8 +6022,9 @@ class CallSession {
       peer.stream = st || peer.stream || new MediaStream();
       if (!st) peer.stream.addTrack(e.track);
       attachCallStream(uid, peer.stream);
-      e.track.onmute = () => updateCallTile(uid);
-      e.track.onunmute = () => updateCallTile(uid);
+      e.track.onmute = () => attachCallStream(uid, peer.stream);
+      e.track.onunmute = () => attachCallStream(uid, peer.stream);
+      e.track.onended = () => attachCallStream(uid, peer.stream);
     };
     pc.onconnectionstatechange = () => {
       const st = pc.connectionState;
@@ -5940,13 +6106,15 @@ class CallSession {
     });
   }
 
-  setMuted(m) { this.local.getAudioTracks().forEach(t => { t.enabled = !m; }); }
+  setMuted(m) { if (!this.local) return; this.local.getAudioTracks().forEach(t => { t.enabled = !m; }); }
   isMuted() { const t = this.local && this.local.getAudioTracks()[0]; return !!t && !t.enabled; }
 
   async toggleCamera() {
+    if (!this.local) return false;
     const vt = this.local.getVideoTracks()[0];
     if (vt) { vt.enabled = !vt.enabled; this.updateLocalPreview(); return vt.enabled; }
     const cam = await navigator.mediaDevices.getUserMedia({ video: this.camConstraints() });
+    if (this.closed || !this.local) { cam.getTracks().forEach(t => t.stop()); return false; }
     const track = cam.getVideoTracks()[0];
     this.local.addTrack(track);
     this.peers.forEach(({ pc }) => pc.addTrack(track, this.local));   // เพิ่มภาพ: ระบบจะเจรจาใหม่ให้เอง
@@ -5957,6 +6125,7 @@ class CallSession {
 
   // สลับกล้องหน้า/หลัง (เปลี่ยนภาพโดยไม่ต้องเจรจาใหม่)
   async flipCamera() {
+    if (!this.local) return;
     const prev = this.facing;
     this.facing = prev === 'user' ? 'environment' : 'user';
     const old = this.local.getVideoTracks()[0];
@@ -6041,11 +6210,16 @@ class CallSession {
     if (!this.closed) await sb.rpc('stop_stream', { p_call: this.callId });
   }
 
-  setDeaf(d) {
-    this.deaf = d;
-    document.querySelectorAll('#call-grid video').forEach(v => { v.muted = d; });
+  setAudioMode(mode) {
+    this.audioMode = mode;
+    this.deaf = mode === 'off';
+    document.querySelectorAll('#call-grid audio').forEach(a => applyCallAudioEl(a, this));
     const sv = $('call-screen-video');
-    if (sv) sv.muted = d;
+    if (sv) applyCallAudioEl(sv, this);
+  }
+
+  setDeaf(d) {
+    this.setAudioMode(d ? 'off' : (this.kind === 'video' ? 'loud' : 'soft'));
   }
 
   close() {
@@ -6066,24 +6240,33 @@ class CallSession {
 }
 
 // ---------- หน้าจอสาย ----------
+function applyCallAudioEl(el, s) {
+  if (!el) return;
+  const mode = s ? s.audioMode : 'soft';
+  el.muted = mode === 'off';
+  try { el.volume = mode === 'loud' ? 1 : 0.4; } catch (e) { /* บางอุปกรณ์คุมความดังผ่านปุ่มข้างเครื่องเท่านั้น */ }
+}
+
 function callTile(uid) {
   let el = document.querySelector(`.call-tile[data-uid="${uid}"]`);
   if (el) return el;
   el = document.createElement('div');
   el.className = 'call-tile';
   el.dataset.uid = uid;
-  const v = document.createElement('video');
-  v.autoplay = true;
-  v.playsInline = true;
-  v.setAttribute('playsinline', '');
-  if (CALL.session && CALL.session.deaf) v.muted = true;
+  // แยกแท็ก <audio> ไว้เล่นเสียงโทรโดยเฉพาะ ไม่สร้าง <video> จนกว่าอีกฝ่ายจะเปิดกล้องจริง
+  const a = document.createElement('audio');
+  a.className = 'call-audio';
+  a.autoplay = true;
+  a.playsInline = true;
+  a.setAttribute('playsinline', '');
+  applyCallAudioEl(a, CALL.session);
   const av = document.createElement('div');
   av.className = 'avatar call-av';
   const nm = document.createElement('div');
   nm.className = 'call-name';
   const st = document.createElement('div');
   st.className = 'call-tile-status';
-  el.append(v, av, nm, st);
+  el.append(a, av, nm, st);
   $('call-grid').appendChild(el);
   updateCallTile(uid);
   renderCallStatus();
@@ -6111,19 +6294,52 @@ function updateCallTile(uid) {
 
 function attachCallStream(uid, stream) {
   const el = callTile(uid);
-  const v = el.querySelector('video');
-  if (v.srcObject !== stream) v.srcObject = stream;
-  v.play().catch(() => { /* บางเบราว์เซอร์ต้องแตะหน้าจอก่อน: ดู resumeCallPlayback */ });
+  const a = el.querySelector('audio.call-audio');
+  const aTracks = stream ? stream.getAudioTracks().filter(t => t.readyState === 'live') : [];
+  const aKey = aTracks.map(t => t.id).sort().join(',');
+  if (a) {
+    if (a.dataset.tids !== aKey) {
+      a.dataset.tids = aKey;
+      a.srcObject = aTracks.length ? new MediaStream(aTracks) : null;
+    }
+    applyCallAudioEl(a, CALL.session);
+    if (aTracks.length) a.play().catch(() => { /* บางเบราว์เซอร์ต้องแตะหน้าจอก่อน: ดู resumeCallPlayback */ });
+  }
+  const vTracks = stream ? stream.getVideoTracks().filter(t => t.readyState === 'live') : [];
+  let v = el.querySelector('video');
+  if (vTracks.length) {
+    if (!v) {
+      v = document.createElement('video');
+      v.autoplay = true;
+      v.playsInline = true;
+      v.muted = true; // เสียงเล่นผ่าน <audio> แยกแล้ว เพื่อไม่ให้เสียงซ้อนหรือกระตุกตอนเปิด/ปิดกล้อง
+      v.setAttribute('playsinline', '');
+      v.setAttribute('muted', '');
+      el.insertBefore(v, el.firstChild);
+    }
+    const vKey = vTracks.map(t => t.id).sort().join(',');
+    if (v.dataset.tids !== vKey) {
+      v.dataset.tids = vKey;
+      v.srcObject = new MediaStream(vTracks);
+    }
+    v.play().catch(() => {});
+  } else if (v) {
+    v.srcObject = null;
+    v.remove();
+  }
   updateCallTile(uid);
 }
 
 function removeCallTile(uid) {
   const el = document.querySelector(`.call-tile[data-uid="${uid}"]`);
-  if (el) el.remove();
+  if (el) {
+    el.querySelectorAll('audio, video').forEach(m => { m.srcObject = null; });
+    el.remove();
+  }
 }
 
 function resumeCallPlayback() {
-  document.querySelectorAll('#call-grid video').forEach(v => v.play().catch(() => {}));
+  document.querySelectorAll('#call-grid audio, #call-grid video').forEach(m => { if (m.srcObject) m.play().catch(() => {}); });
   const sv = $('call-screen-video');
   if (sv && sv.srcObject) sv.play().catch(() => {});
 }
@@ -6170,7 +6386,7 @@ function renderScreen() {
   } else {
     box.classList.remove('hidden-element');
     if (v.srcObject !== st) { zoomReset(); v.srcObject = st; }
-    v.muted = s.deaf;
+    applyCallAudioEl(v, s);
     v.play().catch(() => {});
     chips.innerHTML = '';
     if (s.remoteScreens.size > 1) {
@@ -6229,8 +6445,12 @@ function updateCallButtons() {
   $('call-cam').classList.toggle('off', !cam);
   $('call-cam').querySelector('small').textContent = cam ? 'ปิดกล้อง' : 'เปิดกล้อง';
   $('call-flip').classList.toggle('disabled', !cam);
-  setIcon($('call-spk'), s.deaf ? 'speakerOff' : 'speaker');
-  $('call-spk').classList.toggle('off', s.deaf);
+  const spk = $('call-spk');
+  const am = s.audioMode || (s.deaf ? 'off' : 'soft');
+  setIcon(spk, am === 'off' ? 'speakerOff' : am === 'loud' ? 'speaker' : 'speakerLow');
+  spk.classList.toggle('off', am === 'off');
+  const spkSm = spk.querySelector('small');
+  if (spkSm) spkSm.textContent = am === 'off' ? 'ปิดเสียง' : am === 'loud' ? 'ลำโพงดัง' : 'เสียงเบา';
   updateShareButton();
 }
 
@@ -6251,6 +6471,7 @@ function openCallUI(s) {
   $('call-hero-name').textContent = nameOf(s.chat);
   renderAvatar($('call-hero-av'), s.chat.avatar, nameOf(s.chat));
   $('call-hero-av').classList.toggle('group-av', !!s.chat.isGroup);
+  $('call-grid').querySelectorAll('audio, video').forEach(m => { m.srcObject = null; });
   $('call-grid').innerHTML = '';
   $('watch-chat').classList.add('hidden-element');
   $('watch-float').innerHTML = '';
@@ -6277,6 +6498,7 @@ function closeCallUI() {
   $('call-overlay').classList.add('hidden-element');
   $('call-overlay').classList.remove('minimized');
   $('call-pill').classList.add('hidden-element');
+  $('call-grid').querySelectorAll('audio, video').forEach(m => { m.srcObject = null; });
   $('call-grid').innerHTML = '';
   $('watch-chat').classList.add('hidden-element');
   $('watch-float').innerHTML = '';
@@ -6325,7 +6547,9 @@ async function flipCallCamera() {
 function toggleCallSpeaker() {
   const s = CALL.session;
   if (!s) return;
-  s.setDeaf(!s.deaf);
+  const order = { soft: 'loud', loud: 'off', off: 'soft' };
+  const next = order[s.audioMode || 'soft'] || 'soft';
+  s.setAudioMode(next);
   updateCallButtons();
 }
 
@@ -6712,8 +6936,13 @@ function startRingtone() {
 function stopRingtone() {
   clearInterval(CALL.ringTimer);
   CALL.ringTimer = null;
-  if (CALL.ringCtx) { CALL.ringCtx.close().catch(() => {}); CALL.ringCtx = null; }
   if (navigator.vibrate) navigator.vibrate(0);
+  const ctx = CALL.ringCtx;
+  CALL.ringCtx = null;
+  if (ctx && ctx.state !== 'closed') {
+    CALL.ringClosing = ctx.close().catch(() => {}).finally(() => { CALL.ringClosing = null; });
+  }
+  return CALL.ringClosing || Promise.resolve();
 }
 
 async function showIncoming(row) {
@@ -7232,7 +7461,7 @@ function secretBlob(m, which) {
     const res = await fetch(url);
     if (!res.ok) return null;
     const plain = await decryptBuf(await res.arrayBuffer(), k, i);
-    return new Blob([plain], { type: thumb ? 'image/jpeg' : (m.mime || 'application/octet-stream') });
+    return new Blob([plain], { type: thumb ? 'image/jpeg' : mimeOf(m.name || '', m.mime) });
   })().catch(() => null);
   secretCache.set(path, p);
   p.then(b => { if (!b) secretCache.delete(path); });
