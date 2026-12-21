@@ -1927,8 +1927,8 @@ function openMsgMenu(msg) {
   if (msg.text && !msg.sticker) add('คัดลอก', () => copyText(msg.text));
   if (msg.media && !msg.media.expired && !msg.media.pending) {
     if (msg.media.type === 'file') {
-      if (canInlineFile(msg.media)) add('เปิดไฟล์', () => openFileMedia(msg.media, false), 'primary-btn');
-      add('ดาวน์โหลดไฟล์', () => (msg.media.secret ? saveMedia(msg.media) : openFileMedia(msg.media, true)), canInlineFile(msg.media) ? 'secondary-btn' : 'primary-btn');
+      add('เปิดดูไฟล์', () => openFileMedia(msg.media, false), 'primary-btn');
+      add('ดาวน์โหลดไฟล์', () => openFileMedia(msg.media, true), 'secondary-btn');
     } else {
       add('บันทึกลงเครื่อง', () => saveMedia(msg.media), 'primary-btn');
     }
@@ -2791,9 +2791,12 @@ const MEDIA_BUCKET = 'chat-media';
 const MEDIA_LIMITS = { image: 15 * 1048576, video: 40 * 1048576, audio: 10 * 1048576, file: 20 * 1048576 };
 const urlCache = {};
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isMobile = isIOS || /Android|Mobile|Silk|Kindle|BlackBerry|Opera Mini/i.test(navigator.userAgent || '');
 const MIME_BY_EXT = {
   pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', json: 'application/json',
-  xml: 'application/xml', md: 'text/markdown', rtf: 'application/rtf',
+  xml: 'application/xml', md: 'text/markdown', rtf: 'application/rtf', log: 'text/plain',
+  html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', ts: 'text/plain',
+  sql: 'text/plain', py: 'text/plain', yml: 'text/plain', yaml: 'text/plain', ini: 'text/plain', sh: 'text/plain',
   doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -2819,8 +2822,39 @@ function mimeOf(fileOrName, rawMime) {
   return MIME_BY_EXT[extOf(fileOrName, '')] || r || 'application/octet-stream';
 }
 
+function fileIconFor(m) {
+  const ext = extOf((m && m.name) || '', '');
+  const mime = mimeOf((m && m.name) || '', (m && m.mime) || '');
+  if (mime === 'application/pdf' || ext === 'pdf') return '📄';
+  if (/^(xls|xlsx|ods|csv)$/.test(ext) || mime.includes('spreadsheet') || mime === 'text/csv') return '📊';
+  if (/^(doc|docx|odt|rtf)$/.test(ext) || mime.includes('wordprocessing') || mime === 'application/msword') return '📝';
+  if (/^(ppt|pptx|odp)$/.test(ext) || mime.includes('presentation')) return '📽️';
+  if (/^(zip|rar|7z|gz|tar)$/.test(ext)) return '🗜️';
+  if (mime.startsWith('image/')) return '🖼️';
+  if (mime.startsWith('video/')) return '🎬';
+  if (mime.startsWith('audio/')) return '🎵';
+  if (mime.startsWith('text/') || mime === 'application/json' || mime === 'application/xml') return '📃';
+  return '📎';
+}
+
+function isTextPreviewFile(name, mime) {
+  const ext = extOf(name || '', '');
+  const t = mimeOf(name || '', mime || '');
+  return t.startsWith('text/') || t === 'application/json' || t === 'application/xml'
+    || /^(txt|csv|json|xml|md|log|html|htm|css|js|ts|sql|py|yml|yaml|ini|sh|env)$/.test(ext);
+}
+
+function isOfficeFile(name, mime) {
+  const ext = extOf(name || '', '');
+  return /^(doc|docx|xls|xlsx|ppt|pptx)$/.test(ext) || /msword|ms-excel|ms-powerpoint|officedocument/.test((mime || '').toLowerCase());
+}
+
 function canInlineFile(m) {
-  return !!(m && !m.secret && ['application/pdf', 'text/plain', 'text/csv', 'application/json'].includes((m.mime || '').toLowerCase()));
+  if (!m) return false;
+  const name = m.name || '';
+  const mime = mimeOf(name, m.mime || '');
+  return mime === 'application/pdf' || isTextPreviewFile(name, mime)
+    || mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/');
 }
 
 function mediaKind(file) {
@@ -3136,47 +3170,38 @@ function buildMediaEl(msg) {
       wrap.appendChild(a);
     }
   } else {
+    const top = document.createElement('div');
+    top.className = 'media-file-top';
     const ico = document.createElement('span');
     ico.className = 'media-file-ico';
-    ico.textContent = '📎';
+    ico.textContent = fileIconFor(m);
     const info = document.createElement('div');
     info.className = 'media-file-info';
     const nm = document.createElement('strong');
     nm.textContent = m.name || 'ไฟล์';
     const sz = document.createElement('span');
-    const baseSub = fmtSize(m.size || 0) + (canInlineFile(m) ? ' · แตะเพื่อเปิดดู' : ' · แตะเพื่อเปิด/ดาวน์โหลด');
+    const ext = extOf(m.name || '', '').toUpperCase();
+    const baseSub = [fmtSize(m.size || 0), ext, m.secret ? '🔒 เข้ารหัส' : ''].filter(Boolean).join(' · ');
     sz.textContent = m.pending ? 'กำลังอัปโหลด…' : baseSub;
     info.append(nm, sz);
-    wrap.append(ico, info);
-    if (m.secret) {
-      let readyBlob = null, busy = false;
-      wrap.onclick = async e => {
-        e.stopPropagation();
-        if (m.pending || busy) return;
-        const name = m.name || ('darkchat-' + Date.now());
-        if (readyBlob) {
-          triggerBlobSave(readyBlob, name, m.mime);
-          return;
-        }
-        busy = true;
-        sz.textContent = 'กำลังถอดรหัสไฟล์…';
-        const blob = await secretBlob(m, 'full');
-        busy = false;
-        if (!blob) {
-          sz.textContent = 'เปิดไม่ได้ (ไฟล์อาจถูกลบแล้ว)';
-          return toast('ถอดรหัสไฟล์ไม่ได้ (ไฟล์อาจถูกลบอัตโนมัติแล้ว)', 'error');
-        }
-        readyBlob = blob;
-        if (navigator.canShare) {
-          sz.textContent = '🔓 พร้อมแล้ว · แตะอีกครั้งเพื่อเปิด/บันทึก';
-          toast('ถอดรหัสไฟล์แล้ว แตะที่ไฟล์อีกครั้งเพื่อเปิดหรือบันทึก', 'success');
-        } else {
-          sz.textContent = baseSub;
-          triggerBlobSave(blob, name, m.mime);
-        }
-      };
-    } else {
-      wrap.onclick = e => { e.stopPropagation(); if (!m.pending) openFileMedia(m, false); };
+    top.append(ico, info);
+    wrap.appendChild(top);
+    if (!m.pending) {
+      const acts = document.createElement('div');
+      acts.className = 'media-file-actions';
+      const btnOpen = document.createElement('button');
+      btnOpen.type = 'button';
+      btnOpen.className = 'media-file-btn';
+      btnOpen.textContent = canInlineFile(m) ? '👁 เปิดดู' : '📄 ดูรายละเอียด';
+      btnOpen.onclick = e => { e.stopPropagation(); openFileMedia(m, false); };
+      const btnDl = document.createElement('button');
+      btnDl.type = 'button';
+      btnDl.className = 'media-file-btn dl';
+      btnDl.textContent = '⬇ ดาวน์โหลด';
+      btnDl.onclick = e => { e.stopPropagation(); openFileMedia(m, true); };
+      acts.append(btnOpen, btnDl);
+      wrap.appendChild(acts);
+      wrap.onclick = e => { e.stopPropagation(); openFileMedia(m, false); };
     }
   }
   return wrap;
@@ -3193,17 +3218,20 @@ function triggerLinkUrl(url, name, newTab) {
   a.remove();
 }
 
-async function triggerBlobSave(blob, name, rawMime) {
+async function triggerBlobSave(blob, name, rawMime, opts = {}) {
   const type = mimeOf(name, rawMime || blob.type);
   const typedBlob = blob.type === type ? blob : new Blob([blob], { type });
-  try {
-    const file = new File([typedBlob], name, { type });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file] });
-      return;
+  // ใช้แผ่นแชร์เฉพาะบนมือถือ (บน Windows/Mac Desktop ใช้ดาวน์โหลดลงเครื่องตรง ๆ เสมอ)
+  if (isMobile && !opts.forceDownload) {
+    try {
+      const file = new File([typedBlob], name, { type });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return; // ยกเลิกแผ่นแชร์
     }
-  } catch (err) {
-    if (err && err.name === 'AbortError') return; // ยกเลิกแผ่นแชร์
   }
   const blobUrl = URL.createObjectURL(typedBlob);
   const a = document.createElement('a');
@@ -3214,47 +3242,306 @@ async function triggerBlobSave(blob, name, rawMime) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-  toast('บันทึกไฟล์แล้ว', 'success');
+  toast('ดาวน์โหลดไฟล์แล้ว: ' + name, 'success');
 }
 
-// เปิดหรือดาวน์โหลดไฟล์ทั่วไปผ่าน Signed URL โดยตรง (ไม่โหลดเข้า RAM และไม่ติดปัญหา blob URL บนมือถือ/iOS PWA)
-async function openFileMedia(m, forceDownload = false) {
-  if (!m) return;
-  if (m.secret) return saveMedia(m);
+async function fetchFilePayload(m) {
   const name = m.name || ('darkchat-' + Date.now());
-  const inline = !forceDownload && canInlineFile(m);
-  const opts = inline ? undefined : { download: name };
-  const needNewTab = inline || isIOS;
-  const cached = urlCache[mediaCacheKey(m.path, opts)];
-  if (cached && cached.exp > Date.now()) {
-    triggerLinkUrl(cached.url, inline ? '' : name, needNewTab);
-    if (!inline && !isIOS) toast('กำลังดาวน์โหลดไฟล์…', 'info');
+  if (m.secret) {
+    const raw = await secretBlob(m, 'full');
+    if (!raw) return null;
+    const mime = mimeOf(name, m.mime || raw.type);
+    const blob = raw.type === mime ? raw : new Blob([raw], { type: mime });
+    return { blob, mime, name, url: null };
+  }
+  const url = await getMediaUrl(m.path);
+  if (!url) return null;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const raw = await res.blob();
+  const mime = mimeOf(name, m.mime || raw.type);
+  const blob = raw.type === mime ? raw : new Blob([raw], { type: mime });
+  return { blob, mime, name, url };
+}
+
+async function downloadFileMedia(m, preBlob = null) {
+  if (!m) return;
+  const name = m.name || ('darkchat-' + Date.now());
+  if (preBlob) {
+    await triggerBlobSave(preBlob, name, m.mime, { forceDownload: !isIOS });
     return;
   }
-  // เปิดแท็บรอล่วงหน้าใน user gesture เดิมเพื่อกัน Popup Blocker บนมือถือ/iOS
-  let win = null;
-  if (needNewTab) {
-    win = window.open('', '_blank');
-    if (win) { try { win.opener = null; } catch (e) { /* ไม่เป็นไร */ } }
+  toast(m.secret ? 'กำลังถอดรหัสและเตรียมดาวน์โหลด…' : 'กำลังเตรียมดาวน์โหลดไฟล์…', 'info');
+  try {
+    const payload = await fetchFilePayload(m);
+    if (!payload || !payload.blob) {
+      return toast(m.secret ? 'ถอดรหัสไฟล์ไม่ได้ (ไฟล์อาจถูกลบอัตโนมัติแล้ว)' : 'ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)', 'error');
+    }
+    await triggerBlobSave(payload.blob, payload.name, payload.mime, { forceDownload: !isIOS });
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    // สำรองกรณี fetch ติดข้อจำกัดเครือข่าย: ใช้ Signed URL แบบ download:true (ไม่ส่งชื่อภาษาไทยใน header กัน error)
+    if (!m.secret) {
+      const url = await getMediaUrl(m.path, { download: true });
+      if (url) {
+        triggerLinkUrl(url, '', true);
+        toast('กำลังดาวน์โหลดไฟล์…', 'info');
+        return;
+      }
+    }
+    toast('ดาวน์โหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
   }
-  toast('กำลังเตรียมไฟล์…', 'info');
-  const url = await getMediaUrl(m.path, opts);
-  if (!url) {
-    if (win && !win.closed) win.close();
-    return toast('ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)', 'error');
-  }
-  if (win && !win.closed) {
-    win.location.href = url;
-  } else {
-    triggerLinkUrl(url, inline ? '' : name, needNewTab);
-  }
-  if (!inline && !isIOS) toast('กำลังดาวน์โหลดไฟล์…', 'info');
 }
 
-// บันทึกรูป/วิดีโอ/ไฟล์ลงเครื่อง (iPhone: เปิดแผ่นแชร์ เลือก "บันทึกรูปภาพ/วิดีโอ")
+// ---------- ตัวดูไฟล์ในแอป (เปิดดูได้ + ดาวน์โหลดเก็บไว้ได้ทันทีทั้งคอมและมือถือ) ----------
+const fv = { reqId: 0, media: null, blob: null, blobUrl: null, url: null, text: null };
+
+function clearFileViewerState() {
+  if (fv.blobUrl) { URL.revokeObjectURL(fv.blobUrl); fv.blobUrl = null; }
+  fv.media = null; fv.blob = null; fv.url = null; fv.text = null;
+}
+
+function closeFileViewer() {
+  fv.reqId++;
+  clearFileViewerState();
+  const body = $('fv-body');
+  if (body) body.innerHTML = '';
+  closeModal('file-viewer');
+}
+
+function parseCsvRows(text, maxRows = 400) {
+  const rows = [];
+  let row = [], cell = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') inQ = false;
+      else cell += ch;
+    } else if (ch === '"') {
+      inQ = true;
+    } else if (ch === ',') {
+      row.push(cell); cell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+      if (rows.length >= maxRows) break;
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+async function openFileViewer(m) {
+  if (!m) return;
+  const reqId = ++fv.reqId;
+  clearFileViewerState();
+  fv.media = m;
+  const name = m.name || ('darkchat-' + Date.now());
+  const ext = extOf(name, '').toUpperCase();
+  $('fv-name').textContent = name;
+  $('fv-meta').textContent = [fmtSize(m.size || 0), ext, m.secret ? '🔒 เข้ารหัส' : ''].filter(Boolean).join(' · ');
+  $('fv-copy').classList.add('hidden-element');
+  $('fv-tab').classList.add('hidden-element');
+  const body = $('fv-body');
+  body.innerHTML = '';
+  const loadEl = document.createElement('div');
+  loadEl.className = 'fv-loading';
+  loadEl.textContent = m.secret ? '🔒 กำลังถอดรหัสไฟล์…' : '⏳ กำลังโหลดตัวอย่างไฟล์…';
+  body.appendChild(loadEl);
+  openModal('file-viewer');
+
+  try {
+    const payload = await fetchFilePayload(m);
+    if (reqId !== fv.reqId) return;
+    if (!payload || !payload.blob) {
+      body.innerHTML = '';
+      const errEl = document.createElement('div');
+      errEl.className = 'fv-card';
+      const p = document.createElement('p');
+      p.textContent = m.secret ? 'ถอดรหัสไฟล์ไม่ได้ (ไฟล์อาจถูกลบอัตโนมัติแล้ว)' : 'ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)';
+      errEl.appendChild(p);
+      body.appendChild(errEl);
+      return;
+    }
+    fv.blob = payload.blob;
+    fv.url = payload.url;
+    fv.blobUrl = URL.createObjectURL(payload.blob);
+    const mime = payload.mime;
+    body.innerHTML = '';
+
+    if (mime === 'application/pdf') {
+      $('fv-tab').classList.remove('hidden-element');
+      const frame = document.createElement('iframe');
+      frame.className = 'fv-frame';
+      frame.title = name;
+      frame.src = fv.blobUrl;
+      body.appendChild(frame);
+      if (isIOS) {
+        const note = document.createElement('div');
+        note.className = 'fv-note';
+        note.textContent = 'บน iPhone/iPad กด “เปิดแท็บใหม่” หรือ “⬇ ดาวน์โหลด” เพื่อเลื่อนอ่านทุกหน้าได้เต็มจอ';
+        body.appendChild(note);
+      }
+      return;
+    }
+
+    if (mime.startsWith('image/')) {
+      $('fv-tab').classList.remove('hidden-element');
+      const img = document.createElement('img');
+      img.className = 'fv-img';
+      img.alt = name;
+      img.src = fv.blobUrl;
+      body.appendChild(img);
+      return;
+    }
+
+    if (mime.startsWith('video/')) {
+      $('fv-tab').classList.remove('hidden-element');
+      const v = document.createElement('video');
+      v.className = 'fv-media';
+      v.controls = true; v.playsInline = true; v.src = fv.blobUrl;
+      body.appendChild(v);
+      return;
+    }
+
+    if (mime.startsWith('audio/')) {
+      const a = document.createElement('audio');
+      a.className = 'fv-audio';
+      a.controls = true; a.src = fv.blobUrl;
+      body.appendChild(a);
+      return;
+    }
+
+    if (isTextPreviewFile(name, mime)) {
+      const maxBytes = 512 * 1024;
+      const sliced = payload.blob.size > maxBytes ? payload.blob.slice(0, maxBytes) : payload.blob;
+      let txt = await sliced.text();
+      if (reqId !== fv.reqId) return;
+      txt = txt.replace(/^\uFEFF/, '');
+      if (mime === 'application/json' || ext === 'JSON') {
+        try { txt = JSON.stringify(JSON.parse(txt), null, 2); } catch (_) { /* แสดงข้อความดิบ */ }
+      }
+      fv.text = txt;
+      $('fv-copy').classList.remove('hidden-element');
+      $('fv-tab').classList.remove('hidden-element');
+
+      if (mime === 'text/csv' || ext === 'CSV') {
+        const rows = parseCsvRows(txt, 400);
+        const wrap = document.createElement('div');
+        wrap.className = 'fv-csv-wrap';
+        const tbl = document.createElement('table');
+        tbl.className = 'fv-csv';
+        rows.forEach((r, idx) => {
+          const tr = document.createElement('tr');
+          r.forEach(col => {
+            const cell = document.createElement(idx === 0 ? 'th' : 'td');
+            cell.textContent = col;
+            tr.appendChild(cell);
+          });
+          tbl.appendChild(tr);
+        });
+        wrap.appendChild(tbl);
+        body.appendChild(wrap);
+      } else {
+        const wrap = document.createElement('div');
+        wrap.className = 'fv-text-wrap';
+        const pre = document.createElement('pre');
+        pre.className = 'fv-text';
+        pre.textContent = txt;
+        wrap.appendChild(pre);
+        if (payload.blob.size > maxBytes) {
+          const note = document.createElement('div');
+          note.className = 'fv-note';
+          note.textContent = 'แสดงตัวอย่าง 512 KB แรก — กด “⬇ ดาวน์โหลด” เพื่อเปิดไฟล์ฉบับเต็ม';
+          wrap.appendChild(note);
+        }
+        body.appendChild(wrap);
+      }
+      return;
+    }
+
+    // ไฟล์ Office / ZIP / อื่น ๆ ที่เบราว์เซอร์ไม่เรนเดอร์เอง: แสดงการ์ดข้อมูล + ปุ่มดาวน์โหลด (+ ดูออนไลน์สำหรับ Office)
+    const card = document.createElement('div');
+    card.className = 'fv-card';
+    const bigIco = document.createElement('div');
+    bigIco.className = 'fv-card-ico';
+    bigIco.textContent = fileIconFor(m);
+    const title = document.createElement('h4');
+    title.textContent = name;
+    const desc = document.createElement('p');
+    desc.textContent = `${fmtSize(m.size || payload.blob.size || 0)}${ext ? ' · ไฟล์ ' + ext : ''}\nดาวน์โหลดเก็บไว้ในเครื่องเพื่อเปิดด้วยโปรแกรมที่รองรับ`;
+    const acts = document.createElement('div');
+    acts.className = 'fv-card-actions';
+    const dlBtn = document.createElement('button');
+    dlBtn.type = 'button';
+    dlBtn.className = 'primary-btn';
+    dlBtn.textContent = '⬇ ดาวน์โหลดลงเครื่อง';
+    dlBtn.onclick = () => downloadCurrentFile();
+    acts.appendChild(dlBtn);
+    if (!m.secret && payload.url && isOfficeFile(name, mime)) {
+      const offBtn = document.createElement('button');
+      offBtn.type = 'button';
+      offBtn.className = 'secondary-btn';
+      offBtn.textContent = '🌐 เปิดดูออนไลน์';
+      offBtn.onclick = () => {
+        const viewerUrl = 'https://view.officeapps.live.com/op/view.aspx?src=' + encodeURIComponent(payload.url);
+        triggerLinkUrl(viewerUrl, '', true);
+      };
+      acts.appendChild(offBtn);
+    }
+    card.append(bigIco, title, desc, acts);
+    body.appendChild(card);
+  } catch (err) {
+    if (reqId !== fv.reqId) return;
+    body.innerHTML = '';
+    const card = document.createElement('div');
+    card.className = 'fv-card';
+    const p = document.createElement('p');
+    p.textContent = 'โหลดตัวอย่างไฟล์ไม่สำเร็จ ลองกดดาวน์โหลดลงเครื่องแทน';
+    const dlBtn = document.createElement('button');
+    dlBtn.type = 'button';
+    dlBtn.className = 'primary-btn';
+    dlBtn.textContent = '⬇ ดาวน์โหลดลงเครื่อง';
+    dlBtn.onclick = () => downloadFileMedia(m);
+    card.append(p, dlBtn);
+    body.appendChild(card);
+  }
+}
+
+function downloadCurrentFile() {
+  if (!fv.media) return;
+  downloadFileMedia(fv.media, fv.blob);
+}
+
+function openCurrentFileTab() {
+  const target = (isIOS && fv.url) ? fv.url : (fv.blobUrl || fv.url);
+  if (target) triggerLinkUrl(target, '', true);
+}
+
+function copyCurrentFileText() {
+  if (fv.text !== null && fv.text !== undefined) copyText(fv.text);
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('file-viewer') && !$('file-viewer').classList.contains('hidden-element')) {
+    closeFileViewer();
+  }
+});
+
+// เปิดดูไฟล์ในแอป หรือ ดาวน์โหลดเก็บไว้ลงเครื่อง (รองรับทั้งคอม, PWA บนคอม, Android และ iOS)
+async function openFileMedia(m, forceDownload = false) {
+  if (!m) return;
+  if (forceDownload) return downloadFileMedia(m);
+  return openFileViewer(m);
+}
+
+// บันทึกรูป/วิดีโอ/ไฟล์ลงเครื่อง (คอม: ดาวน์โหลดตรงทันที · iPhone: แผ่นแชร์)
 async function saveMedia(m) {
   if (!m) return;
-  if (m.type === 'file' && !m.secret) return openFileMedia(m, true);
+  if (m.type === 'file') return downloadFileMedia(m);
   toast('กำลังเตรียมไฟล์…', 'info');
   const name = m.name || ('darkchat-' + Date.now());
   const url = m.secret ? null : await getMediaUrl(m.path);
@@ -3272,7 +3559,7 @@ async function saveMedia(m) {
     await triggerBlobSave(blob, name, m.mime);
   } catch (err) {
     if (err && err.name === 'AbortError') return; // ยกเลิกแผ่นแชร์
-    if (!m.secret) return openFileMedia(m, true);
+    if (!m.secret) return downloadFileMedia(m);
     toast('เปิดหรือบันทึกไฟล์ไม่สำเร็จ', 'error');
   }
 }
@@ -3591,7 +3878,7 @@ async function saveMediaMany(medias) {
       files.push(new File([blob], name, { type: mimeOf(name, m.mime || blob.type) }));
     }
     if (!files.length) return toast('ไม่พบไฟล์ (อาจถูกลบอัตโนมัติแล้ว)', 'error');
-    if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); return; }
+    if (isMobile && navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); return; }
     for (const f of files) {
       const href = URL.createObjectURL(f);
       const a = document.createElement('a');
@@ -4774,11 +5061,21 @@ function renderRoomMedia() {
       } else {
         const ico = document.createElement('span');
         ico.className = 'media-file-ico';
-        ico.textContent = '📎';
+        ico.textContent = fileIconFor(m.media);
         head.textContent = m.media.name || 'ไฟล์';
         sub.textContent = `${fmtSize(m.media.size || 0)} · ${who} · ${dividerLabel(m.ts)}`;
         info.append(head, sub);
         row.append(ico, info);
+        if (!rm.sel) {
+          const dl = document.createElement('button');
+          dl.type = 'button';
+          dl.className = 'media-row-dl';
+          dl.title = 'ดาวน์โหลดไฟล์';
+          dl.setAttribute('aria-label', 'ดาวน์โหลดไฟล์');
+          dl.textContent = '⬇';
+          dl.onclick = e => { e.stopPropagation(); openFileMedia(m.media, true); };
+          row.appendChild(dl);
+        }
         row.onclick = () => (rm.sel ? togglePick(m.id) : openFileMedia(m.media, false));
       }
       if (rm.sel && rm.tab !== 'links') {

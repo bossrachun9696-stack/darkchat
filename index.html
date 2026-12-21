@@ -962,6 +962,21 @@
     </div>
   </div>
 
+  <!-- ดูและดาวน์โหลดไฟล์ในแอป -->
+  <div id="file-viewer" class="modal media-viewer file-viewer hidden-element" onclick="if(event.target===this)closeFileViewer()">
+    <div class="mv-bar fv-bar">
+      <button type="button" class="icon-btn" aria-label="ปิด" onclick="closeFileViewer()">✕</button>
+      <div class="fv-title-wrap">
+        <span id="fv-name" class="mv-name"></span>
+        <span id="fv-meta" class="fv-meta"></span>
+      </div>
+      <button type="button" id="fv-copy" class="chip hidden-element" onclick="copyCurrentFileText()">คัดลอก</button>
+      <button type="button" id="fv-tab" class="chip hidden-element" onclick="openCurrentFileTab()">เปิดแท็บใหม่</button>
+      <button type="button" id="fv-dl" class="chip primary" onclick="downloadCurrentFile()">⬇ ดาวน์โหลด</button>
+    </div>
+    <div id="fv-body" class="fv-body"></div>
+  </div>
+
   <!-- พิมพ์ข้อความก่อนส่งรูป/ไฟล์ -->
   <div id="send-preview" class="modal hidden-element">
     <div class="modal-content">

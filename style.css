@@ -982,12 +982,89 @@ mark { background: #fde68a; color: #1f1300; border-radius: 3px; padding: 0 2px; 
 }
 .media-badge { top: auto; bottom: 8px; transform: translateX(-50%); font-size: 0.75rem; }
 .media-audio-el { width: 230px; max-width: 100%; height: 40px; }
-.media-file { display: flex; align-items: center; gap: 10px; cursor: pointer; min-width: 200px; padding: 4px 2px; }
-.media-file-ico { font-size: 1.6rem; }
-.media-file-info { display: flex; flex-direction: column; min-width: 0; }
-.media-file-info strong { font-size: 0.88rem; word-break: break-all; }
-.media-file-info span { font-size: 0.74rem; opacity: 0.8; }
+.media-file { display: flex; flex-direction: column; gap: 8px; cursor: pointer; min-width: 215px; max-width: 290px; padding: 6px 4px 4px; }
+.media-file-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.media-file-ico { font-size: 1.65rem; flex-shrink: 0; line-height: 1; }
+.media-file-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.media-file-info strong { font-size: 0.88rem; word-break: break-word; overflow-wrap: anywhere; line-height: 1.3; }
+.media-file-info span { font-size: 0.74rem; opacity: 0.8; margin-top: 2px; }
+.media-file-actions { display: flex; gap: 6px; padding-top: 2px; }
+.media-file-btn {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  padding: 5px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12); color: inherit; font: inherit; font-size: 0.76rem; font-weight: 600;
+  cursor: pointer; transition: background 0.15s ease, transform 0.12s ease; white-space: nowrap;
+}
+.media-file-btn:hover { background: rgba(255, 255, 255, 0.22); }
+.media-file-btn:active { transform: scale(0.97); }
+.media-file-btn.dl { background: rgba(0, 0, 0, 0.22); border-color: rgba(255, 255, 255, 0.26); }
+.media-file-btn.dl:hover { background: rgba(0, 0, 0, 0.34); }
+body[data-mode="light"] .message-bubble.received .media-file-btn {
+  background: rgba(15, 23, 42, 0.06); border-color: rgba(15, 23, 42, 0.14); color: #1e293b;
+}
+body[data-mode="light"] .message-bubble.received .media-file-btn:hover { background: rgba(15, 23, 42, 0.12); }
+body[data-mode="light"] .message-bubble.received .media-file-btn.dl {
+  background: var(--accent-color, #4f46e5); border-color: transparent; color: #fff;
+}
+.media-row-dl {
+  flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px;
+  border: 1px solid var(--border, rgba(255,255,255,0.14)); background: rgba(255, 255, 255, 0.08);
+  color: inherit; font-size: 0.95rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.media-row-dl:hover { background: rgba(255, 255, 255, 0.18); }
 .media-expired { font-size: 0.8rem; font-style: italic; opacity: 0.75; padding: 6px 4px; }
+
+.file-viewer { background: rgba(10, 12, 18, 0.95); }
+.fv-bar { gap: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); background: rgba(15, 18, 28, 0.92); flex-wrap: nowrap; }
+.fv-title-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fv-title-wrap .mv-name { flex: none; opacity: 0.96; font-weight: 600; }
+.fv-meta { font-size: 0.74rem; color: rgba(255, 255, 255, 0.62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fv-body {
+  flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; padding: 14px; overflow: auto; color: #f1f5f9;
+}
+.fv-frame {
+  width: min(1040px, 100%); height: 100%; min-height: 70vh; border: 0;
+  border-radius: 12px; background: #fff; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+.fv-text-wrap {
+  width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 8px;
+}
+.fv-text {
+  width: 100%; flex: 1; margin: 0; padding: 18px 20px; border-radius: 14px;
+  background: #141824; color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.1);
+  font-family: ui-monospace, 'Cascadia Code', 'Consolas', 'Sarabun', monospace;
+  font-size: 0.86rem; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow: auto;
+}
+.fv-csv-wrap {
+  width: min(1040px, 100%); max-height: 100%; overflow: auto; border-radius: 14px;
+  background: #141824; border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.fv-csv { width: 100%; border-collapse: collapse; font-size: 0.84rem; color: #e2e8f0; }
+.fv-csv th, .fv-csv td {
+  padding: 8px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid rgba(255, 255, 255, 0.06); text-align: left; white-space: nowrap;
+}
+.fv-csv th { position: sticky; top: 0; background: #1e2436; font-weight: 700; color: #fff; }
+.fv-note { font-size: 0.78rem; color: rgba(255, 255, 255, 0.7); text-align: center; }
+.fv-img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
+.fv-media { max-width: min(960px, 100%); max-height: 100%; border-radius: 10px; background: #000; }
+.fv-audio { width: min(460px, 100%); }
+.fv-card {
+  width: min(420px, 100%); padding: 28px 24px; border-radius: 20px; text-align: center;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.fv-card-ico { font-size: 3.4rem; line-height: 1; }
+.fv-card h4 { margin: 4px 0 0; font-size: 1rem; word-break: break-word; color: #fff; }
+.fv-card p { margin: 0; font-size: 0.84rem; color: rgba(255, 255, 255, 0.72); line-height: 1.5; }
+.fv-card-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; width: 100%; }
+.fv-card-actions button { min-width: 150px; }
+.fv-loading { font-size: 0.92rem; color: rgba(255, 255, 255, 0.82); padding: 20px; }
+@media (max-width: 560px) {
+  .fv-bar .chip { padding: 6px 10px; font-size: 0.78rem; }
+  .fv-body { padding: 8px; }
+}
 
 .media-viewer { z-index: 3600; flex-direction: column; background: rgba(0, 0, 0, 0.94); padding: 0; justify-content: flex-start; align-items: stretch; }
 .mv-bar { display: flex; align-items: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 14px 10px; color: #fff; }
